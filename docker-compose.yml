@@ -1,0 +1,91 @@
+# =============================================================================
+# NyayaSetu Local Dev / Test Stack
+#
+# *** LOCAL DEV ONLY ***
+# Production runs on Neon (Postgres) + Hugging Face Spaces (backend, Docker SDK)
+# + Vercel (frontend). This compose file is for local parity testing only;
+# do NOT deploy it as-is.
+#
+# Usage:
+#   1. Start Postgres for local Neon-like testing:
+#        docker-compose up -d postgres
+#   2. Point your backend at it:
+#        export DATABASE_URL="postgresql://nyaya:nyaya@localhost:5433/nyayasetu"
+#      (or PowerShell: $env:DATABASE_URL = "postgresql://nyaya:nyaya@localhost:5433/nyayasetu")
+#   3. Run the backend normally:
+#        python -m uvicorn src.api.app:app --host 0.0.0.0 --port 8001 --reload
+#   4. To run the dockerized backend (HF Spaces parity test):
+#        docker-compose --profile backend up
+#   5. To run the Vite preview frontend alongside (web profile):
+#        docker-compose --profile web up
+#   6. To wipe data and start fresh:
+#        docker-compose down -v
+# =============================================================================
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: nyaya_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: nyaya
+      POSTGRES_PASSWORD: nyaya
+      POSTGRES_DB: nyayasetu
+      # Align encoding with Neon defaults
+      LANG: en_US.utf8
+    ports:
+      # Mapped to 5433 on host to avoid conflicts with other local Postgres instances.
+      # Connection string: postgresql://nyaya:nyaya@localhost:5433/nyayasetu
+      - "5433:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U nyaya -d nyayasetu"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # Optional: run the backend in a container too (parity test with production).
+  # Enable with: docker-compose --profile backend up
+  backend:
+    profiles: ["backend"]
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: nyaya_backend
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      ENV: production
+      DATABASE_URL: postgresql://nyaya:nyaya@postgres:5432/nyayasetu
+      GROQ_API_KEY: ${GROQ_API_KEY}
+      SARVAM_API_KEY: ${SARVAM_API_KEY}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-local-dev-secret-change-me}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173}
+      PORT: "8001"
+    ports:
+      - "8001:8001"
+    volumes:
+      # Mount FAISS + models as read-only so Docker matches production
+      - ./data:/app/data:ro
+      - ./models:/app/models:ro
+
+  # Optional: serve the built Vite SPA locally (parity test for Vercel).
+  # Enable with: docker-compose --profile web up
+  frontend:
+    profiles: ["web"]
+    image: node:20-alpine
+    container_name: nyaya_frontend
+    working_dir: /app
+    command: sh -c "npm ci --legacy-peer-deps && npm run build:web && npx --yes vite preview --host 0.0.0.0 --port 4173"
+    environment:
+      VITE_API_URL: ${VITE_API_URL:-http://localhost:8001}
+    ports:
+      - "4173:4173"
+    volumes:
+      - ./desktop:/app
+
+volumes:
+  postgres_data:
+    name: nyaya_postgres_data

@@ -27,7 +27,7 @@ bcrypt==4.3.0
 PyJWT==2.15.1
 
 # --- HTTP clients ---
-requests>=2.33.0
+requests>=2.34.2
 httpx==0.28.1
 
 # --- LLM (Groq Cloud) ---
